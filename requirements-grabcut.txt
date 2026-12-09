@@ -1,0 +1,5 @@
+# Separate alternative; tested versions from the S003 environment.
+numpy==2.2.6
+scipy==1.15.3
+Pillow==12.3.0
+opencv-contrib-python-headless==5.1.0.95
