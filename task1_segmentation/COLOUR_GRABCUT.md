@@ -1,6 +1,6 @@
 # Alternative method: colour + GrabCut
 
-The original `first_mask.py` (also in `task1_segmentation/`) remains the edge-circle method. This independent alternative reproduces the frozen S003 blue-colour + GrabCut method. It needs only `task1_segmentation/colour_grabcut.py` and `requirements-grabcut.txt` (repository folder); it does not import any project experiment modules or require experiment outputs.
+The original `first_mask.py` (also in `task1_segmentation/`) remains the edge-circle method. This independent alternative reproduces the frozen S003 blue-colour + GrabCut method. It needs only `task1_segmentation/colour_grabcut.py` and `task1_segmentation/requirements-grabcut.txt`; it does not import any project experiment modules or require experiment outputs.
 
 ## Install once
 
@@ -9,7 +9,7 @@ In a terminal opened in the repository folder (Python 3.10 or newer):
 ```bash
 python3 -m venv .venv-grabcut
 source .venv-grabcut/bin/activate
-python -m pip install -r requirements-grabcut.txt
+python -m pip install -r task1_segmentation/requirements-grabcut.txt
 ```
 
 On Windows, use `py -m venv .venv-grabcut`, then `.venv-grabcut\Scripts\activate` in Command Prompt instead of `source`.
@@ -93,7 +93,7 @@ Thresholding and connected components build on the course's segmentation princip
 
 Files of this alternative:
 - `task1_segmentation/colour_grabcut.py`
-- `requirements-grabcut.txt`
+- `task1_segmentation/requirements-grabcut.txt`
 - `task1_segmentation/COLOUR_GRABCUT.md`
 
 Keep the original method. Add `.venv-grabcut/` to `.gitignore`. Keep `results/` ignored. Bulk datasets, masks and experimental evaluations are not needed to run this alternative. Historical experiment files should be preserved locally; do not delete them to tidy GitHub.
