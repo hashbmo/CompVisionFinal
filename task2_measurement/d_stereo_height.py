@@ -3,8 +3,8 @@
 Rig: two identical cameras on a levelled rail, optical axes parallel and vertical (pointing up), baseline B
 (< 0.4 m is fine), placed roughly below the AO. Two sub-commands:
 
-  calibrate   stereo calibration from simultaneous chessboard pairs (same board as w3_calibration.py: 4x7 inner
-              corners, 34 mm squares). Writes stereo_calibration.npz (K1, d1, K2, d2, R, T, rotate, ...).
+  calibrate   stereo calibration from simultaneous ChArUco pairs (7x5 squares, 30 mm squares, 15 mm markers,
+              DICT_6X6_250). Writes stereo_calibration.npz (K1, d1, K2, d2, R, T, rotate, ...).
   measure     rectify -> segment the AO -> SGBM disparity -> metric 3D points of the AO surface -> sphere fit ->
               lowest point = sphere centre - R along "up" (= the rig's optical axis) -> height above the floor.
 
@@ -42,8 +42,10 @@ from .common import (DEFAULT_METHOD, RESULTS, ColourSeededTracker, best_centre, 
                      save_rgb)
 
 OUT = RESULTS / "stereo_height"
-BOARD = (4, 7)  # inner corners, as in w3_calibration.py
-SQUARE_MM = 34.0
+CHARUCO_SQUARES = (7, 5)  # squares across x down, as printed on the board
+SQUARE_MM = 30.0
+MARKER_RATIO = 0.5        # 15 mm marker / 30 mm square
+ARUCO_DICT = cv2.aruco.DICT_6X6_250
 IMG_EXT = (".png", ".jpg", ".jpeg", ".bmp")
 ROT = {0: None, 90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
 
@@ -73,11 +75,10 @@ def pair_files(left: str, right: str) -> list[tuple[Path, Path]]:
 # ----------------------------------------------------------------------------- calibration
 def calibrate(a) -> None:
     pairs = pair_files(a.left_dir, a.right_dir)
-    objp = np.zeros((BOARD[0] * BOARD[1], 3), np.float32)
-    objp[:, :2] = np.mgrid[0:BOARD[0], 0:BOARD[1]].T.reshape(-1, 2)
-    objp *= a.square_mm / 1000.0  # metres, so T comes out in metres
+    sq = a.square_mm / 1000.0  # metres, so T comes out in metres
+    board = cv2.aruco.CharucoBoard(CHARUCO_SQUARES, sq, sq * MARKER_RATIO, cv2.aruco.getPredefinedDictionary(ARUCO_DICT))
+    detector = cv2.aruco.CharucoDetector(board)
     obj, pl, pr, used, size = [], [], [], [], None
-    crit = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
     for fl, fr in pairs:
         gl = cv2.cvtColor(load_rgb(fl, a.rotate), cv2.COLOR_RGB2GRAY)
         gr = cv2.cvtColor(load_rgb(fr, a.rotate), cv2.COLOR_RGB2GRAY)
@@ -85,14 +86,22 @@ def calibrate(a) -> None:
         if gl.shape[::-1] != size or gr.shape[::-1] != size:
             print(f"{fl.name}: size differs - skipped")
             continue
-        okl, cl = cv2.findChessboardCorners(gl, BOARD, None)
-        okr, cr = cv2.findChessboardCorners(gr, BOARD, None)
-        if not (okl and okr):
-            print(f"{fl.name}/{fr.name}: board not found in {'both' if not (okl or okr) else 'left' if not okl else 'right'} - skipped")
+        cl, idl = detector.detectBoard(gl)[:2]
+        cr, idr = detector.detectBoard(gr)[:2]
+        if cl is None or cr is None or len(cl) < 6 or len(cr) < 6:
+            print(f"{fl.name}/{fr.name}: board not found (left {0 if cl is None else len(cl)} corners, "
+                  f"right {0 if cr is None else len(cr)}) - skipped")
             continue
-        obj.append(objp)
-        pl.append(cv2.cornerSubPix(gl, cl, (5, 5), (-1, -1), crit))
-        pr.append(cv2.cornerSubPix(gr, cr, (5, 5), (-1, -1), crit))
+        idl, idr = idl.ravel(), idr.ravel()
+        common = np.intersect1d(idl, idr)  # ChArUco allows partial views: keep corners seen by both cameras
+        if len(common) < 6:
+            print(f"{fl.name}/{fr.name}: only {len(common)} shared corners - skipped")
+            continue
+        il = np.array([np.where(idl == c)[0][0] for c in common])
+        ir = np.array([np.where(idr == c)[0][0] for c in common])
+        obj.append(board.getChessboardCorners()[common].reshape(-1, 1, 3).astype(np.float32))
+        pl.append(cl[il].reshape(-1, 1, 2).astype(np.float32))
+        pr.append(cr[ir].reshape(-1, 1, 2).astype(np.float32))
         used.append(fl.name)
     print(f"Board found in both cameras in {len(obj)} of {len(pairs)} pairs ({size[0]}x{size[1]} after rotation {a.rotate})")
     if len(obj) < 10:
@@ -112,7 +121,8 @@ def calibrate(a) -> None:
     K1, d1 = mono(a.calib_left, pl)
     print("Right camera:")
     K2, d2 = mono(a.calib_right, pr)
-    out = cv2.stereoCalibrate(obj, pl, pr, K1, d1, K2, d2, size, flags=cv2.CALIB_FIX_INTRINSIC, criteria=crit)
+    out = cv2.stereoCalibrate(obj, pl, pr, K1, d1, K2, d2, size, flags=cv2.CALIB_FIX_INTRINSIC,
+                              criteria=(cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 100, 1e-6))
     rms, R, T = out[0], out[5], out[6]
     T = np.asarray(T, np.float64).reshape(3)
     B = float(np.linalg.norm(T))
@@ -120,7 +130,7 @@ def calibrate(a) -> None:
     if a.baseline_m:
         s = a.baseline_m / B
         print(f"Tape baseline {a.baseline_m * 1000:.1f} mm -> scale factor {s:.4f} applied to T. A factor far from 1 means "
-              "the printed squares are not 34 mm (measure them) or the tape reading is not lens-centre to lens-centre.")
+              "the printed squares are not 30 mm (measure them) or the tape reading is not lens-centre to lens-centre.")
         T = T * s
         B = a.baseline_m
     R1, R2, P1, P2, Q = cv2.stereoRectify(K1, d1, K2, d2, size, R, T.reshape(3, 1), flags=cv2.CALIB_ZERO_DISPARITY, alpha=0)[:5]
@@ -365,4 +375,3 @@ def main(argv=None) -> None:
 
 if __name__ == "__main__":
     main()
-

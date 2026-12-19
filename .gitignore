@@ -232,6 +232,7 @@ Personal_Phone_Photos/
 *.[mM][pP]4
 *.[mM][oO][vV]
 results/
+data/
 outputs/
 local_config.json
 
